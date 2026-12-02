@@ -29,9 +29,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -214,4 +217,90 @@ fun ClinePermissionBanner(
             }
         }
     }
+}
+
+// ChatScreen's nested lambdas sit right at the 255-argument Dalvik register limit; reading the singleton ViewModel
+// inside leaf composables keeps Cline from adding captured locals to ChatScreen's outer lambdas.
+
+@Composable
+fun isClineChatOnScreen(): Boolean =
+    ai.antigem.ui.chat.ChatViewModelHolder.peek()?.activeAgent?.collectAsState()?.value ==
+        ai.antigem.domain.model.AgentKind.CLINE
+
+@Composable
+fun clineStateOnScreen(): ClineState =
+    ai.antigem.ui.chat.ChatViewModelHolder.peek()?.clineBackend?.state?.collectAsState()?.value
+        ?: ClineState.CHECKING
+
+@Composable
+fun hasClinePendingPermissionsOnScreen(): Boolean =
+    ai.antigem.ui.chat.ChatViewModelHolder.peek()?.clineBackend?.pendingPermissions?.collectAsState()?.value?.isNotEmpty() == true
+
+fun openClineSettings() {
+    ai.antigem.ui.chat.ChatViewModelHolder.peek()
+        ?.requestSettingsSection(ai.antigem.ui.settings.SettingsSection.CLINE.name)
+}
+
+@Composable
+fun ClineControlsStripOnScreen() {
+    val backend = ai.antigem.ui.chat.ChatViewModelHolder.peek()?.clineBackend ?: return
+    val pending by backend.pendingPermissions.collectAsState()
+    val state by backend.state.collectAsState()
+    val mode by backend.mode.collectAsState()
+    val autoApprove by backend.autoApprove.collectAsState()
+    if (pending.isNotEmpty()) {
+        ClinePermissionBanner(
+            pending = pending,
+            onAnswer = { key, optionId -> backend.answerPermission(key, optionId) }
+        )
+    }
+    ClineModeBar(
+        mode = mode,
+        autoApprove = autoApprove,
+        state = state,
+        onSetMode = { backend.setMode(it) },
+        onSetAutoApprove = { backend.setAutoApprove(it) },
+        onOpenSettings = { openClineSettings() }
+    )
+}
+
+@Composable
+fun ClineSetupPromptOnScreen(
+    waitingMessage: String,
+    secondaryLabel: String,
+    onSecondary: () -> Unit
+) {
+    val backend = ai.antigem.ui.chat.ChatViewModelHolder.peek()?.clineBackend ?: return
+    val state by backend.state.collectAsState()
+    val status by backend.status.collectAsState()
+    val serverStatus by ai.antigem.data.local.LocalServerManager.status.collectAsState()
+    val serverRestarting = serverStatus is ai.antigem.data.local.LocalServerStatus.Starting ||
+        serverStatus is ai.antigem.data.local.LocalServerStatus.Stopping
+    val context = LocalContext.current
+    val entry = ai.antigem.ui.agents.clineStatusEntry(
+        state = state,
+        status = status,
+        serverRestarting = serverRestarting,
+        onSetup = {
+            if (state == ClineState.NOT_INSTALLED) backend.installCli()
+            openClineSettings()
+        },
+        onRestartServer = { ai.antigem.data.local.LocalServerManager.restartServer(context) },
+        onRetry = { backend.retryConnections() }
+    )
+    ai.antigem.ui.agents.AgentSetupPrompt(
+        agent = ai.antigem.domain.model.AgentKind.CLINE,
+        title = when (state) {
+            ClineState.CHECKING -> "Starting Cline…"
+            ClineState.NOT_INSTALLED -> "Cline CLI is not installed"
+            ClineState.NOT_CONFIGURED -> "Configure Cline provider"
+            else -> "Cline is unavailable"
+        },
+        message = if (state == ClineState.CHECKING) waitingMessage else entry.detail,
+        statusColor = entry.color,
+        actionLabel = entry.action?.label,
+        onAction = { entry.action?.onClick?.invoke() },
+        secondaryLabel = if (state == ClineState.CHECKING) null else secondaryLabel,
+        onSecondary = onSecondary
+    )
 }
