@@ -5,6 +5,7 @@ import android.util.Log
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.claude.isBridgeUnreachable
+import ai.antigem.data.agent.opencode.a
 import ai.antigem.data.agent.opencode.arr
 import ai.antigem.data.agent.opencode.o
 import ai.antigem.data.agent.opencode.obj
