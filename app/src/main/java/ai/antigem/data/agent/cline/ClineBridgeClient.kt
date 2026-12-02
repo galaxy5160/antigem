@@ -117,7 +117,7 @@ sealed class ClineSocketEvent {
 }
 
 /**
- * HTTP + WebSocket client for `/api/cline/*` on `agy_ide_bridge` (which manages `cline --acp`).
+ * HTTP + WebSocket client for `/api/cline/...` on `agy_ide_bridge` (which manages `cline --acp`).
  */
 class ClineBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.instance) {
     private val jsonType = "application/json".toMediaType()

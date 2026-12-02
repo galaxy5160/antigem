@@ -27,6 +27,7 @@ object ChatBackups {
                 AGY -> L.common.antigravity
                 CLAUDE -> L.common.claudeCode
                 CODEX -> L.common.codex
+                CLINE -> "Cline"
                 OPENCODE -> "OpenCode"
             }
     }

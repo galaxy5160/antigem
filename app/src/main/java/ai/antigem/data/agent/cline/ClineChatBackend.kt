@@ -68,7 +68,7 @@ data class ClinePendingPermission(
 )
 
 /**
- * Cline chat backend powered by `cline --acp` via `agy_ide_bridge` (`/api/cline/*`).
+ * Cline chat backend powered by `cline --acp` via `agy_ide_bridge` (`/api/cline/...`).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ClineChatBackend(
