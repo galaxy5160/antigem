@@ -296,7 +296,7 @@ fun ClineSetupPromptOnScreen(
             ClineState.NOT_CONFIGURED -> "Configure Cline provider"
             else -> "Cline is unavailable"
         },
-        message = if (state == ClineState.CHECKING) waitingMessage else entry.detail,
+        message = if (state == ClineState.CHECKING) waitingMessage else entry.detail ?: state.label,
         statusColor = entry.color,
         actionLabel = entry.action?.label,
         onAction = { entry.action?.onClick?.invoke() },
