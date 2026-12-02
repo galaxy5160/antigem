@@ -1,5 +1,10 @@
 package ai.antigem.ui.cline
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -35,6 +41,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,9 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ai.antigem.data.agent.cline.ClineChatBackend
@@ -60,7 +69,7 @@ import ai.antigem.ui.settings.SettingsRowItem
 import ai.antigem.ui.settings.SettingsRowList
 
 enum class ClineSettingsPage(val title: String, val subtitle: String) {
-    ACCOUNT("Account & CLI", "Install Cline CLI, provider & API key"),
+    ACCOUNT("Account & CLI", "Install Cline CLI, sign in, or add API key"),
     MODE("Mode & Approvals", "Plan/Act mode and tool approvals")
 }
 
@@ -112,8 +121,27 @@ fun ClineSettingsScreen(
     val status by backend.status.collectAsState()
     val cfg by backend.config.collectAsState()
     val job by backend.cliJob.collectAsState()
+    val oauth by backend.oauth.collectAsState()
     val mode by backend.mode.collectAsState()
     val autoApprove by backend.autoApprove.collectAsState()
+    val context = LocalContext.current
+
+    fun openBrowser(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            ai.antigem.ui.components.AppToastHelper.showToast("Could not open browser", ai.antigem.ui.components.ChatToastType.ERROR)
+        }
+    }
+
+    fun copyAndOpen(code: String, url: String) {
+        if (code.isNotBlank()) {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("Cline OAuth code", code))
+            ai.antigem.ui.components.AppToastHelper.showToast("Code $code copied", ai.antigem.ui.components.ChatToastType.INFO)
+        }
+        openBrowser(url)
+    }
 
     LaunchedEffect(Unit) {
         backend.refreshStatus()
@@ -186,6 +214,140 @@ fun ClineSettingsScreen(
                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
                                     .padding(8.dp)
                             )
+                        }
+                    }
+                }
+
+                // Cline OAuth sign-in card (Cline / ClinePass / ChatGPT Subscription)
+                ClaudeCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.AccountCircle, contentDescription = null, tint = ClineAccent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sign In (OAuth)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    val activeOAuth = oauth
+                    when {
+                        activeOAuth?.running == true -> {
+                            if (activeOAuth.user_code.isNotBlank()) {
+                                Text(
+                                    text = "Copy this code and approve login in your browser:",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                SelectionContainer {
+                                    Text(
+                                        text = activeOAuth.user_code,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = ClineAccent,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                            } else if (activeOAuth.url.isNotBlank()) {
+                                Text(
+                                    text = "Complete sign-in in your browser, then return here.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ClineAccent)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Starting OAuth login…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (activeOAuth.url.isNotBlank()) {
+                                    Button(
+                                        onClick = {
+                                            if (activeOAuth.user_code.isNotBlank()) {
+                                                copyAndOpen(activeOAuth.user_code, activeOAuth.url)
+                                            } else {
+                                                openBrowser(activeOAuth.url)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ClineAccent, contentColor = Color.White)
+                                    ) {
+                                        Text(
+                                            if (activeOAuth.user_code.isNotBlank()) "Copy Code & Open Browser" else "Open Sign-In Page",
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = { backend.cancelOAuth() }) {
+                                    Text("Cancel", fontSize = 12.sp)
+                                }
+                            }
+                            if (activeOAuth.url.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = activeOAuth.url,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        cfg?.configured == true && cfg?.is_oauth == true -> {
+                            Text(
+                                text = "Signed in (${cfg?.last_used_provider?.ifBlank { "cline" }})",
+                                fontSize = 12.5.sp,
+                                color = ClineAccent,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(onClick = { backend.logoutOAuth() }) {
+                                Text("Sign Out", fontSize = 12.sp)
+                            }
+                        }
+
+                        else -> {
+                            Text(
+                                text = "Sign in with your Cline account (no API key required).",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            val installed = status?.installed == true
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Button(
+                                    onClick = { backend.startOAuth("cline") },
+                                    enabled = installed,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ClineAccent, contentColor = Color.White)
+                                ) {
+                                    Text("Sign in with Cline", fontSize = 12.5.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { backend.startOAuth("cline-pass") },
+                                    enabled = installed
+                                ) {
+                                    Text("ClinePass", fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { backend.startOAuth("openai-codex") },
+                                    enabled = installed
+                                ) {
+                                    Text("ChatGPT", fontSize = 12.sp)
+                                }
+                            }
+                            if (!activeOAuth?.error.isNullOrBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = activeOAuth!!.error,
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }

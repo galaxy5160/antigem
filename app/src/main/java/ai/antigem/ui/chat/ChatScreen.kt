@@ -3535,7 +3535,7 @@ fun ChatScreen(
                     offlineMessage = if (ai.antigem.ui.local.isLocalChatOnScreen()) L.chat.screen.downloadTheRuntimeAndAModel2
                     else if (ai.antigem.ui.cline.isClineChatOnScreen()) when (ai.antigem.ui.cline.clineStateOnScreen()) {
                         ai.antigem.data.agent.cline.ClineState.NOT_INSTALLED -> "Cline CLI is not installed. Install it in Settings → Cline."
-                        ai.antigem.data.agent.cline.ClineState.NOT_CONFIGURED -> "Add a Cline provider & API key in Settings → Cline."
+                        ai.antigem.data.agent.cline.ClineState.NOT_CONFIGURED -> "Sign in or add an API key in Settings → Cline."
                         ai.antigem.data.agent.cline.ClineState.DISABLED, ai.antigem.data.agent.cline.ClineState.OUTDATED -> "Restart the server to use Cline."
                         else -> L.chat.screen.theServerIsOfflineStartIt
                     } else if (isCodexChat) when (codexState) {

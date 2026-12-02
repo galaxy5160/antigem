@@ -136,6 +136,22 @@ type Manager struct {
 
 	jobMu sync.Mutex
 	job   *installJob
+
+	oauthMu           sync.Mutex
+	oauth             *OAuthState
+	oauthCancel       context.CancelFunc
+	lastOAuthProvider string
+}
+
+// OAuthState tracks an active or completed `authenticate` OAuth login flow.
+type OAuthState struct {
+	Method    string `json:"method"`
+	Running   bool   `json:"running"`
+	URL       string `json:"url,omitempty"`
+	UserCode  string `json:"user_code,omitempty"`
+	Completed bool   `json:"completed"`
+	Error     string `json:"error,omitempty"`
+	Log       string `json:"log,omitempty"`
 }
 
 func NewManager(homeDir, workspaceDir, binPath string) *Manager {
@@ -292,34 +308,68 @@ func (m *Manager) readProvidersFile() (*providersFile, error) {
 	return &pf, nil
 }
 
-// ConfigSummary reads ~/.cline/settings/providers.json safely.
-func (m *Manager) ConfigSummary() ConfigSummary {
-	pf, err := m.readProvidersFile()
-	if err != nil || pf == nil {
-		return ConfigSummary{Providers: []ProviderSummary{}}
+func (m *Manager) readSecretsOAuthProvider() string {
+	path := filepath.Join(m.configDir(), "data", "secrets.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
 	}
-	out := ConfigSummary{
-		LastUsedProvider: pf.LastUsedProvider,
-		Providers:        make([]ProviderSummary, 0, len(pf.Providers)),
+	var raw map[string]interface{}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return ""
 	}
-	for id, rec := range pf.Providers {
-		hasKey := strings.TrimSpace(rec.Settings.APIKey) != ""
-		isOAuth := oauthProviders[id] || rec.TokenSource == "oauth"
-		ps := ProviderSummary{
-			ID:        id,
-			Model:     rec.Settings.Model,
-			BaseURL:   rec.Settings.BaseURL,
-			HasAPIKey: hasKey,
-			IsOAuth:   isOAuth,
-			UpdatedAt: rec.UpdatedAt,
+	nonEmpty := func(v interface{}) bool {
+		switch t := v.(type) {
+		case string:
+			return strings.TrimSpace(t) != "" && strings.TrimSpace(t) != "null"
+		case map[string]interface{}:
+			return len(t) > 0
+		default:
+			return v != nil
 		}
-		out.Providers = append(out.Providers, ps)
-		if id == pf.LastUsedProvider {
-			out.Model = rec.Settings.Model
-			out.BaseURL = rec.Settings.BaseURL
-			out.HasAPIKey = hasKey
-			out.IsOAuth = isOAuth
-			out.Configured = hasKey || isOAuth
+	}
+	for k, v := range raw {
+		if !nonEmpty(v) {
+			continue
+		}
+		lk := strings.ToLower(k)
+		switch {
+		case strings.Contains(lk, "codex"):
+			return "openai-codex"
+		case strings.Contains(lk, "clinepass") || strings.Contains(lk, "cline-pass"):
+			return "cline-pass"
+		case strings.Contains(lk, "clineaccount") || lk == "cline:clineaccountid" || lk == "clineapikey":
+			return "cline"
+		}
+	}
+	return ""
+}
+
+// ConfigSummary reads ~/.cline/settings/providers.json safely (plus OAuth credentials in secrets.json).
+func (m *Manager) ConfigSummary() ConfigSummary {
+	out := ConfigSummary{Providers: []ProviderSummary{}}
+	if pf, err := m.readProvidersFile(); err == nil && pf != nil {
+		out.LastUsedProvider = pf.LastUsedProvider
+		out.Providers = make([]ProviderSummary, 0, len(pf.Providers))
+		for id, rec := range pf.Providers {
+			hasKey := strings.TrimSpace(rec.Settings.APIKey) != ""
+			isOAuth := oauthProviders[id] || rec.TokenSource == "oauth"
+			ps := ProviderSummary{
+				ID:        id,
+				Model:     rec.Settings.Model,
+				BaseURL:   rec.Settings.BaseURL,
+				HasAPIKey: hasKey,
+				IsOAuth:   isOAuth,
+				UpdatedAt: rec.UpdatedAt,
+			}
+			out.Providers = append(out.Providers, ps)
+			if id == pf.LastUsedProvider {
+				out.Model = rec.Settings.Model
+				out.BaseURL = rec.Settings.BaseURL
+				out.HasAPIKey = hasKey
+				out.IsOAuth = isOAuth
+				out.Configured = hasKey || isOAuth
+			}
 		}
 	}
 	if !out.Configured {
@@ -334,6 +384,22 @@ func (m *Manager) ConfigSummary() ConfigSummary {
 					out.IsOAuth = p.IsOAuth
 				}
 				break
+			}
+		}
+	}
+	if !out.Configured {
+		m.oauthMu.Lock()
+		memOAuth := m.lastOAuthProvider
+		m.oauthMu.Unlock()
+		oauthProv := memOAuth
+		if oauthProv == "" {
+			oauthProv = m.readSecretsOAuthProvider()
+		}
+		if oauthProv != "" {
+			out.Configured = true
+			out.IsOAuth = true
+			if out.LastUsedProvider == "" {
+				out.LastUsedProvider = oauthProv
 			}
 		}
 	}
@@ -456,11 +522,12 @@ func (m *Manager) Running() bool { return m.liveProc() != nil }
 
 func (m *Manager) addLog(line string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.logs = append(m.logs, line)
 	if len(m.logs) > 200 {
 		m.logs = m.logs[len(m.logs)-200:]
 	}
+	m.mu.Unlock()
+	m.observeAuthLine(line)
 }
 
 func (m *Manager) recentLogs(n int) []string {
@@ -971,10 +1038,221 @@ func (m *Manager) ConfigureAuth(ctx context.Context, provider, apiKey, modelID, 
 	if _, err := m.runCLI(ctx, args...); err != nil {
 		return err
 	}
+	m.oauthMu.Lock()
+	m.lastOAuthProvider = ""
+	m.oauthMu.Unlock()
 	if m.Running() {
 		m.Stop()
 	}
 	return nil
+}
+
+func extractOAuthURL(line string) string {
+	for _, tok := range strings.Fields(line) {
+		if strings.HasPrefix(tok, "https://") || strings.HasPrefix(tok, "http://") {
+			return strings.TrimRight(tok, ".,;:)\"'")
+		}
+	}
+	return ""
+}
+
+func extractUserCode(line, foundURL string) string {
+	const marker = "Enter this code in your browser:"
+	if idx := strings.Index(line, marker); idx >= 0 {
+		rest := strings.TrimSpace(line[idx+len(marker):])
+		if fields := strings.Fields(rest); len(fields) > 0 {
+			return strings.TrimRight(fields[0], ".,;:)\"'")
+		}
+	}
+	if foundURL != "" {
+		if idx := strings.Index(foundURL, "user_code="); idx >= 0 {
+			rest := foundURL[idx+len("user_code="):]
+			if amp := strings.IndexByte(rest, '&'); amp >= 0 {
+				rest = rest[:amp]
+			}
+			return strings.TrimSpace(rest)
+		}
+	}
+	return ""
+}
+
+func (m *Manager) observeAuthLine(line string) {
+	m.oauthMu.Lock()
+	cur := m.oauth
+	if cur == nil || !cur.Running {
+		m.oauthMu.Unlock()
+		return
+	}
+	changed := false
+	if u := extractOAuthURL(line); u != "" && cur.URL != u {
+		cur.URL = u
+		changed = true
+	}
+	if code := extractUserCode(line, cur.URL); code != "" && cur.UserCode != code {
+		cur.UserCode = code
+		changed = true
+	}
+	if strings.Contains(line, "[acp/auth]") || strings.Contains(line, "auth") || strings.Contains(line, "http") {
+		if len(cur.Log) < 4096 {
+			if cur.Log != "" {
+				cur.Log += "\n"
+			}
+			cur.Log += strings.TrimSpace(line)
+			changed = true
+		}
+	}
+	snap := *cur
+	m.oauthMu.Unlock()
+	if changed {
+		m.broadcastOAuth(snap)
+	}
+}
+
+// OAuthStatus returns the latest OAuth login attempt snapshot, if any.
+func (m *Manager) OAuthStatus() *OAuthState {
+	m.oauthMu.Lock()
+	defer m.oauthMu.Unlock()
+	if m.oauth == nil {
+		return nil
+	}
+	cp := *m.oauth
+	return &cp
+}
+
+// StartOAuth begins an ACP `authenticate` OAuth flow (`cline`, `cline-pass`, or `openai-codex`).
+func (m *Manager) StartOAuth(ctx context.Context, method string) (*OAuthState, error) {
+	method = strings.TrimSpace(method)
+	if method == "" {
+		method = "cline"
+	}
+	if !oauthProviders[method] {
+		return nil, fmt.Errorf("unsupported OAuth method: %s", method)
+	}
+	m.CancelOAuth()
+
+	p, err := m.Ensure(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	loginCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	m.oauthMu.Lock()
+	m.oauthCancel = cancel
+	m.oauth = &OAuthState{Method: method, Running: true}
+	initSnap := *m.oauth
+	m.oauthMu.Unlock()
+	m.broadcastOAuth(initSnap)
+
+	go func() {
+		defer cancel()
+		_, callErr := m.call(loginCtx, p, "authenticate", map[string]interface{}{"methodId": method})
+		m.oauthMu.Lock()
+		cur := m.oauth
+		if cur == nil || !cur.Running {
+			m.oauthMu.Unlock()
+			return
+		}
+		cur.Running = false
+		if callErr != nil {
+			if errors.Is(callErr, context.Canceled) {
+				cur.Error = "Login cancelled"
+			} else {
+				cur.Error = callErr.Error()
+			}
+		} else {
+			cur.Completed = true
+			cur.Error = ""
+			m.lastOAuthProvider = method
+		}
+		snap := *cur
+		m.oauthMu.Unlock()
+		m.broadcastOAuth(snap)
+	}()
+
+	// Wait briefly for `cline --acp` to print the device code / browser URL so the first HTTP response is ready.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := m.OAuthStatus()
+		if snap == nil || !snap.Running || snap.URL != "" {
+			return snap, nil
+		}
+		select {
+		case <-ctx.Done():
+			return m.OAuthStatus(), nil
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return m.OAuthStatus(), nil
+}
+
+// CancelOAuth aborts any active OAuth flow and stops the ACP process so local callback listeners close.
+func (m *Manager) CancelOAuth() {
+	m.oauthMu.Lock()
+	cancel := m.oauthCancel
+	m.oauthCancel = nil
+	var snap *OAuthState
+	if m.oauth != nil && m.oauth.Running {
+		m.oauth.Running = false
+		m.oauth.Error = "Login cancelled"
+		cp := *m.oauth
+		snap = &cp
+	}
+	m.oauthMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if snap != nil {
+		m.broadcastOAuth(*snap)
+		m.Stop()
+	}
+}
+
+// LogoutOAuth clears stored Cline OAuth state and restarts `cline --acp`.
+func (m *Manager) LogoutOAuth() {
+	m.CancelOAuth()
+	m.oauthMu.Lock()
+	m.lastOAuthProvider = ""
+	m.oauth = nil
+	m.oauthMu.Unlock()
+
+	secretsPath := filepath.Join(m.configDir(), "data", "secrets.json")
+	if b, err := os.ReadFile(secretsPath); err == nil {
+		var raw map[string]interface{}
+		if json.Unmarshal(b, &raw) == nil {
+			changed := false
+			for k := range raw {
+				lk := strings.ToLower(k)
+				if strings.Contains(lk, "clineaccount") || lk == "cline:clineaccountid" || lk == "clineapikey" || strings.Contains(lk, "clinepass") || strings.Contains(lk, "codex") {
+					delete(raw, k)
+					changed = true
+				}
+			}
+			if changed {
+				if out, merr := json.MarshalIndent(raw, "", "  "); merr == nil {
+					_ = os.WriteFile(secretsPath, out, 0600)
+				}
+			}
+		}
+	}
+	if pf, err := m.readProvidersFile(); err == nil && pf != nil {
+		changed := false
+		for id := range oauthProviders {
+			if _, ok := pf.Providers[id]; ok {
+				delete(pf.Providers, id)
+				changed = true
+			}
+		}
+		if oauthProviders[pf.LastUsedProvider] {
+			pf.LastUsedProvider = ""
+			changed = true
+		}
+		if changed {
+			if out, merr := json.MarshalIndent(pf, "", "  "); merr == nil {
+				_ = os.WriteFile(filepath.Join(m.configDir(), "settings", "providers.json"), out, 0600)
+			}
+		}
+	}
+	m.Stop()
 }
 
 func truncate(s string, n int) string {

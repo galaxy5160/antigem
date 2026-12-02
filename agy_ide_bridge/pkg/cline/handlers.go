@@ -34,6 +34,10 @@ var upgrader = websocket.Upgrader{
 //	POST /api/cline/sessions/rename         {"session_id","title"}
 //	GET  /api/cline/config                  provider/model summary (keys redacted)
 //	POST /api/cline/auth                    {"provider","api_key","model_id","base_url"}
+//	POST /api/cline/oauth/start             {"method":"cline"|"cline-pass"|"openai-codex"} -> {"success","oauth"}
+//	GET  /api/cline/oauth/status            current OAuth login state
+//	POST /api/cline/oauth/cancel            cancel running OAuth login
+//	POST /api/cline/oauth/logout            clear OAuth credentials
 //	GET  /api/cline/cli/job; POST /api/cline/cli/{install|update}
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/cline")
@@ -60,6 +64,16 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "config": m.ConfigSummary()})
 	case path == "/auth" && r.Method == http.MethodPost:
 		m.handleAuth(w, r)
+	case path == "/oauth/start" && r.Method == http.MethodPost:
+		m.handleOAuthStart(w, r)
+	case path == "/oauth/status" && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "oauth": m.OAuthStatus()})
+	case path == "/oauth/cancel" && r.Method == http.MethodPost:
+		m.CancelOAuth()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/oauth/logout" && r.Method == http.MethodPost:
+		m.LogoutOAuth()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "config": m.ConfigSummary()})
 	case path == "/start" && r.Method == http.MethodPost:
 		if _, err := m.Ensure(r.Context()); err != nil {
 			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
@@ -272,6 +286,21 @@ func (m *Manager) handleAuth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "config": m.ConfigSummary()})
 }
 
+func (m *Manager) handleOAuthStart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Method string `json:"method"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body)
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	st, err := m.StartOAuth(ctx, body.Method)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "oauth": st})
+}
+
 // --- event stream ------------------------------------------------------------------------------
 
 type subscriber struct {
@@ -382,6 +411,21 @@ func (m *Manager) stateFrame(event, errText string) []byte {
 
 func (m *Manager) broadcastState(event, errText string) {
 	frame := m.stateFrame(event, errText)
+	m.evMu.Lock()
+	for sub := range m.subs {
+		sub.send(frame)
+	}
+	m.evMu.Unlock()
+}
+
+func (m *Manager) broadcastOAuth(st OAuthState) {
+	frame, err := json.Marshal(struct {
+		Type  string     `json:"type"`
+		OAuth OAuthState `json:"oauth"`
+	}{"bridge_oauth", st})
+	if err != nil {
+		return
+	}
 	m.evMu.Lock()
 	for sub := range m.subs {
 		sub.send(frame)

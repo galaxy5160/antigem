@@ -293,7 +293,7 @@ fun ClineSetupPromptOnScreen(
         title = when (state) {
             ClineState.CHECKING -> "Starting Cline…"
             ClineState.NOT_INSTALLED -> "Cline CLI is not installed"
-            ClineState.NOT_CONFIGURED -> "Configure Cline provider"
+            ClineState.NOT_CONFIGURED -> "Sign in or configure provider"
             else -> "Cline is unavailable"
         },
         message = if (state == ClineState.CHECKING) waitingMessage else entry.detail ?: state.label,

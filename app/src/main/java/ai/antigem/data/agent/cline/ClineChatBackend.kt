@@ -41,7 +41,7 @@ import java.util.UUID
 enum class ClineState(val label: String) {
     CHECKING("Checking…"),
     READY("Ready"),
-    NOT_CONFIGURED("Needs API key"),
+    NOT_CONFIGURED("Sign in or add API key"),
     NOT_INSTALLED("Not installed"),
     DISABLED("Turned off"),
     OUTDATED("Server update needed"),
@@ -125,6 +125,9 @@ class ClineChatBackend(
     private val _cliJob = MutableStateFlow<ClineCliJob?>(null)
     val cliJob: StateFlow<ClineCliJob?> = _cliJob.asStateFlow()
 
+    private val _oauth = MutableStateFlow<ClineOAuthState?>(null)
+    val oauth: StateFlow<ClineOAuthState?> = _oauth.asStateFlow()
+
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toasts: SharedFlow<String> = _toasts
 
@@ -137,6 +140,7 @@ class ClineChatBackend(
     private var runningSessionId: String? = null
     private var wsJob: Job? = null
     private var cliPollJob: Job? = null
+    private var oauthPollJob: Job? = null
     private var nextSeq: Long? = null
     @Volatile private var started = false
     @Volatile private var wantedId: String? = null
@@ -154,6 +158,8 @@ class ClineChatBackend(
         wsJob = null
         cliPollJob?.cancel()
         cliPollJob = null
+        oauthPollJob?.cancel()
+        oauthPollJob = null
         detach()
     }
 
@@ -264,6 +270,21 @@ class ClineChatBackend(
                 }
                 refreshConversations()
             }
+
+            "bridge_oauth" -> {
+                val raw = frame["oauth"] ?: return
+                val st = runCatching {
+                    ClineJson.decodeFromJsonElement(ClineOAuthState.serializer(), raw)
+                }.getOrNull() ?: return
+                _oauth.value = st
+                if (!st.running && st.completed) {
+                    oauthPollJob?.cancel()
+                    _toasts.tryEmit("Signed in to Cline (${st.method})")
+                    refreshStatus()
+                } else if (!st.running && st.error.isNotBlank()) {
+                    oauthPollJob?.cancel()
+                }
+            }
         }
     }
 
@@ -321,6 +342,10 @@ class ClineChatBackend(
                     else -> ClineState.READY
                 }
                 if (st.installed) {
+                    _oauth.value = client.oauthStatus().getOrNull()
+                    if (_oauth.value?.running == true) {
+                        pollOAuth()
+                    }
                     loadSessionsInternal()
                 }
             } catch (e: ClineUnavailableException) {
@@ -739,6 +764,68 @@ class ClineChatBackend(
             }
             onDone(res)
             refreshStatus()
+        }
+    }
+
+    fun startOAuth(method: String = "cline") {
+        backendScope.launch(worker) {
+            _oauth.value = ClineOAuthState(method = method, running = true)
+            client.startOAuth(method).onSuccess { st ->
+                if (st != null) _oauth.value = st
+                if (st == null || st.running) {
+                    pollOAuth()
+                } else if (st.completed) {
+                    _toasts.tryEmit("Signed in to Cline (${st.method})")
+                    refreshStatus()
+                }
+            }.onFailure { err ->
+                _oauth.value = ClineOAuthState(method = method, running = false, error = err.message ?: "Failed to start login")
+                _toasts.tryEmit(err.message ?: "Failed to start Cline login")
+            }
+        }
+    }
+
+    fun cancelOAuth() {
+        oauthPollJob?.cancel()
+        oauthPollJob = null
+        backendScope.launch(worker) {
+            client.cancelOAuth()
+            _oauth.value = null
+            refreshStatus()
+        }
+    }
+
+    fun logoutOAuth() {
+        oauthPollJob?.cancel()
+        oauthPollJob = null
+        backendScope.launch(worker) {
+            client.logoutOAuth().onSuccess { cfg ->
+                _config.value = cfg
+                _oauth.value = null
+                _state.value = if (cfg.configured) ClineState.READY else ClineState.NOT_CONFIGURED
+                _toasts.tryEmit("Signed out of Cline")
+            }.onFailure { err ->
+                _toasts.tryEmit(err.message ?: "Failed to sign out")
+            }
+            refreshStatus()
+        }
+    }
+
+    private fun pollOAuth() {
+        oauthPollJob?.cancel()
+        oauthPollJob = backendScope.launch(worker) {
+            while (isActive) {
+                delay(1200)
+                val st = client.oauthStatus().getOrNull() ?: break
+                _oauth.value = st
+                if (!st.running) {
+                    if (st.completed) {
+                        _toasts.tryEmit("Signed in to Cline (${st.method})")
+                        refreshStatus()
+                    }
+                    break
+                }
+            }
         }
     }
 

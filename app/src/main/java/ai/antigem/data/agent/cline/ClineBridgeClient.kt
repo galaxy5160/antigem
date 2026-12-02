@@ -78,6 +78,17 @@ data class ClineCliJob(
 )
 
 @Serializable
+data class ClineOAuthState(
+    val method: String = "",
+    val running: Boolean = false,
+    val url: String = "",
+    val user_code: String = "",
+    val completed: Boolean = false,
+    val error: String = "",
+    val log: String = ""
+)
+
+@Serializable
 data class ClineSessionItem(
     val id: String = "",
     val sessionId: String = "",
@@ -100,6 +111,9 @@ data class ClineSessionItem(
 
 @Serializable
 private data class CliJobResponse(val success: Boolean = false, val error: String? = null, val job: ClineCliJob? = null)
+
+@Serializable
+private data class OAuthResponse(val success: Boolean = false, val error: String? = null, val oauth: ClineOAuthState? = null)
 
 @Serializable
 private data class ConfigResponse(val success: Boolean = false, val error: String? = null, val config: ClineConfigSummary? = null)
@@ -250,6 +264,33 @@ class ClineBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
         val raw = execute(post("/auth", body))
         val res = ClineJson.decodeFromString<ConfigResponse>(raw)
         if (!res.success) throw IllegalStateException(res.error ?: "Could not configure Cline auth")
+        res.config ?: ClineConfigSummary()
+    }
+
+    suspend fun startOAuth(method: String): Result<ClineOAuthState?> = runCatching {
+        val raw = execute(post("/oauth/start", buildJsonObject { put("method", method) }))
+        val res = ClineJson.decodeFromString<OAuthResponse>(raw)
+        if (!res.success) throw IllegalStateException(res.error ?: "Could not start Cline OAuth")
+        res.oauth
+    }
+
+    suspend fun oauthStatus(): Result<ClineOAuthState?> = runCatching {
+        val raw = execute(get("/oauth/status"))
+        val res = ClineJson.decodeFromString<OAuthResponse>(raw)
+        if (!res.success) throw IllegalStateException(res.error ?: "Could not read OAuth status")
+        res.oauth
+    }
+
+    suspend fun cancelOAuth(): Result<Unit> = runCatching {
+        val raw = execute(post("/oauth/cancel", buildJsonObject {}))
+        val res = ClineJson.decodeFromString<SimpleResponse>(raw)
+        if (!res.success) throw IllegalStateException(res.error ?: "Cancel failed")
+    }
+
+    suspend fun logoutOAuth(): Result<ClineConfigSummary> = runCatching {
+        val raw = execute(post("/oauth/logout", buildJsonObject {}))
+        val res = ClineJson.decodeFromString<ConfigResponse>(raw)
+        if (!res.success) throw IllegalStateException(res.error ?: "Sign out failed")
         res.config ?: ClineConfigSummary()
     }
 

@@ -61,3 +61,36 @@ func TestOAuthSkipsByokEnv(t *testing.T) {
 		t.Fatalf("expected no BYOK env override for oauth provider, got %v", env)
 	}
 }
+
+func TestOAuthLogParsingAndSecretsSummary(t *testing.T) {
+	home := t.TempDir()
+	m := NewManager(home, home, "")
+	m.oauthMu.Lock()
+	m.oauth = &OAuthState{Method: "cline", Running: true}
+	m.oauthMu.Unlock()
+
+	m.observeAuthLine("[acp/auth] Enter this code in your browser: CZSC-VRCR")
+	m.observeAuthLine("[acp/auth] https://authkit.cline.bot/device?user_code=CZSC-VRCR")
+	st := m.OAuthStatus()
+	if st == nil || st.UserCode != "CZSC-VRCR" || st.URL != "https://authkit.cline.bot/device?user_code=CZSC-VRCR" {
+		t.Fatalf("unexpected OAuthStatus: %+v", st)
+	}
+
+	dataDir := filepath.Join(home, ".cline", "data")
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "secrets.json"), []byte(`{"cline:clineAccountId":"acct-123"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	summary := m.ConfigSummary()
+	if !summary.Configured || !summary.IsOAuth || summary.LastUsedProvider != "cline" {
+		t.Fatalf("expected OAuth configured from secrets.json, got %+v", summary)
+	}
+
+	m.LogoutOAuth()
+	after := m.ConfigSummary()
+	if after.Configured {
+		t.Fatalf("expected LogoutOAuth to clear configured state, got %+v", after)
+	}
+}
