@@ -86,6 +86,11 @@ private val AGENT_OPTIONS get() = listOf(
         L.agents.setupUi.openaisCodexCliOnThisDevice
     ),
     AgentOption(
+        AgentKind.CLINE,
+        "Cline",
+        "Autonomous coding agent CLI with ACP, Plan/Act mode, and BYOK/OAuth providers."
+    ),
+    AgentOption(
         AgentKind.LOCAL,
         L.common.onDevice,
         L.agents.setupUi.chatWithAModelThatRuns

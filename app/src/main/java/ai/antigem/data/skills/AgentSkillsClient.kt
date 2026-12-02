@@ -105,6 +105,7 @@ object AgentSkillsClient {
     fun agentId(agent: AgentKind): String = when (agent) {
         AgentKind.CLAUDE -> "claude"
         AgentKind.CODEX -> "codex"
+        AgentKind.CLINE -> "cline"
         AgentKind.AGY -> "agy"
         AgentKind.OPENCODE -> "opencode"
         // (has no skills; never asked)

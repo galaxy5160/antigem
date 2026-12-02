@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Dns
@@ -215,6 +216,7 @@ private fun kindIcon(kind: Troubleshoot.Kind): ImageVector = when (kind) {
     Troubleshoot.Kind.CLAUDE -> Icons.Outlined.AutoAwesome
     Troubleshoot.Kind.OPENCODE -> Icons.Outlined.Code
     Troubleshoot.Kind.CODEX -> Icons.Outlined.Terminal
+    Troubleshoot.Kind.CLINE -> Icons.Outlined.Bolt
     Troubleshoot.Kind.INTERNET -> Icons.Outlined.Public
     Troubleshoot.Kind.PROCESSES -> Icons.Outlined.Memory
 }

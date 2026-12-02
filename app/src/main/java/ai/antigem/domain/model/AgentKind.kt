@@ -6,6 +6,7 @@ enum class AgentKind {
     CLAUDE,
     OPENCODE,
     CODEX,
+    CLINE,
     /** On-device models run by the app itself (LiteRT-LM): plain chat, no tools (data/agent/local). */
     LOCAL
 }

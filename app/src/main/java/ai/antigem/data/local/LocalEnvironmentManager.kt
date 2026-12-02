@@ -436,6 +436,65 @@ object LocalEnvironmentManager {
         }
     }
 
+    private const val CLINE_WRAPPER_MARKER = "# Cline launcher written by AntiGem"
+
+    /**
+     * Writes `$PREFIX/bin/cline` when `~/.cline/bin/cline` is installed, so `cline` works directly in the terminal
+     * through AntiGem's bundled glibc loader (without needing proot or npm's android-incompatible Node shim).
+     */
+    fun ensureClineWrapper(context: Context) {
+        if (AuthPreferences(context).isChrootModeSync()) return
+        try {
+            val prefix = getPrefixDir(context).absolutePath
+            val home = getHomeDir(context).absolutePath
+            val bin = getBinDir(context)
+            if (!bin.exists()) return
+            val target = File(home, ".cline/bin/cline")
+            val wrapper = File(bin, "cline")
+            val ours = !isSymlink(wrapper) && wrapper.isFile && wrapper.length() < 8192 &&
+                wrapper.readText().contains(CLINE_WRAPPER_MARKER)
+            if (!target.isFile) {
+                if (ours) wrapper.delete()
+                return
+            }
+            if (wrapper.exists() && !ours) return
+            val shimLine = GLIBC_SIGSYS_SHIM?.let {
+                "export LD_AUDIT=\"${'$'}GLIBC_LIB/$it\"\n"
+            } ?: ""
+            val script = """
+                |#!$prefix/bin/bash
+                |$CLINE_WRAPPER_MARKER (edits are overwritten; removed when Cline is uninstalled).
+                |TARGET="${target.absolutePath}"
+                |GLIBC_LIB="$prefix/glibc/lib"
+                |LOADER="${'$'}GLIBC_LIB/$GLIBC_LOADER"
+                |if [ ! -f "${'$'}TARGET" ]; then
+                |    echo "Cline is not installed. Install it in AntiGem: Settings > Cline." >&2
+                |    exit 127
+                |fi
+                |if [ ! -x "${'$'}LOADER" ]; then
+                |    echo "The glibc runtime is missing (${'$'}LOADER). Reopen AntiGem to restore it." >&2
+                |    exit 127
+                |fi
+                |unset LD_PRELOAD
+                |[ -n "${'$'}TMPDIR" ] || export TMPDIR="$prefix/tmp"
+                |${shimLine}exec "${'$'}LOADER" --library-path "${'$'}GLIBC_LIB" "${'$'}TARGET" "${'$'}@"
+                |""".trimMargin()
+            if (ours && wrapper.readText() == script) return
+            if (isSymlink(wrapper)) wrapper.delete()
+            val tmp = File(bin, ".cline.tmp")
+            tmp.writeText(script)
+            tmp.setExecutable(true, false)
+            tmp.setReadable(true, false)
+            if (!tmp.renameTo(wrapper)) {
+                wrapper.delete()
+                tmp.renameTo(wrapper)
+            }
+            wrapper.setExecutable(true, false)
+        } catch (e: Exception) {
+            Log.w(TAG, "Cline launcher setup failed: ${e.message}")
+        }
+    }
+
     const val PREF_TERMUX_API_PROVIDER = "termux_api_provider"
     /** The termux-* commands are handled by AntiGem itself (the default). */
     const val TERMUX_API_PROVIDER_BUILTIN = "builtin"

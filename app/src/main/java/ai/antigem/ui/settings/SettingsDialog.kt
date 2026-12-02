@@ -136,6 +136,8 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     CODEX({ L.common.codex }, { L.settings.dialog.accountCliUsageLimitsPermissionsMcp }),
     /** One Codex page (which one: the dialog's codexPage). */
     CODEX_PAGE({ L.common.codex }, { L.settings.dialog.accountCliUsageLimitsPermissionsMcp }),
+    CLINE({ "Cline" }, { "CLI, provider & API key, mode & approvals" }),
+    CLINE_PAGE({ "Cline" }, { "CLI, provider & API key, mode & approvals" }),
     LOCAL({ L.common.onDevice }, { L.settings.dialog.modelsOnThisPhonesGpuChat }),
     AGENTS({ L.settings.dialog.agents }, { L.settings.dialog.runAntigravityClaudeCodeOpencodeCodex }),
     GLOBAL_CONTEXT({ L.settings.dialog.globalContext }, { L.settings.dialog.whatEveryChatIsToldAbout }),
@@ -193,6 +195,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
         CLAUDE_PAGE -> CLAUDE
         OPENCODE_PAGE -> OPENCODE
         CODEX_PAGE -> CODEX
+        CLINE_PAGE -> CLINE
         TERMUX_API -> TERMUX_SUPPORT
         // with the Ubuntu chroot the X11 row is on the main page (Termux Support is Termux-only there)
         X11_DESKTOP -> if (chrootRunsPhone()) MAIN else TERMUX_SUPPORT
@@ -358,6 +361,8 @@ fun SettingsDialog(
     codex: ai.antigem.data.agent.codex.CodexChatBackend? = null,
     /** Opens on this Codex page (e.g. Account & CLI from an Install button). */
     initialCodexPage: ai.antigem.ui.codex.CodexSettingsPage? = null,
+    cline: ai.antigem.data.agent.cline.ClineChatBackend? = null,
+    initialClinePage: ai.antigem.ui.cline.ClineSettingsPage? = null,
     /** Antigravity's status and Google account, for its Account & CLI page (null: Antigravity is off). */
     agyStatus: ai.antigem.ui.agents.AgentStatusEntry? = null,
     agyAuth: ai.antigem.data.remote.AgyHubClient.AgyAuthInfo = ai.antigem.data.remote.AgyHubClient.AgyAuthInfo(),
@@ -393,6 +398,13 @@ fun SettingsDialog(
         if (initialCodexPage != null && codex != null) {
             codexPage = initialCodexPage
             currentSection = SettingsSection.CODEX_PAGE
+        }
+    }
+    var clinePage by remember { mutableStateOf(initialClinePage ?: ai.antigem.ui.cline.ClineSettingsPage.ACCOUNT) }
+    LaunchedEffect(initialClinePage) {
+        if (initialClinePage != null && cline != null) {
+            clinePage = initialClinePage
+            currentSection = SettingsSection.CLINE_PAGE
         }
     }
     LaunchedEffect(initialSection) { if (initialSection != null) currentSection = initialSection }
@@ -475,10 +487,11 @@ fun SettingsDialog(
                     val isClaudePage = currentSection == SettingsSection.CLAUDE_PAGE && claude != null
                     val isOpenCodePage = currentSection == SettingsSection.OPENCODE_PAGE && openCode != null
                     val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
+                    val isClinePage = currentSection == SettingsSection.CLINE_PAGE && cline != null
                     Column {
                         Text(
                             text = if (isClaudePage) L.settings.dialog.claudeCodeTitle(claudePage.title) else if (isOpenCodePage) "OpenCode · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else currentSection.title,
+                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isClinePage) "Cline · ${clinePage.title}" else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -488,7 +501,7 @@ fun SettingsDialog(
                         if (currentSection != SettingsSection.MAIN) {
                             Text(
                                 text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
-                                    else if (isCodexPage) codexPage.subtitle else currentSection.subtitle,
+                                    else if (isCodexPage) codexPage.subtitle else if (isClinePage) clinePage.subtitle else currentSection.subtitle,
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 maxLines = 1,
@@ -586,6 +599,7 @@ fun SettingsDialog(
                         claude = claude,
                         openCode = openCode,
                         codex = codex,
+                        cline = cline,
                         onNavigate = { currentSection = it }
                     )
 
@@ -873,6 +887,15 @@ fun SettingsDialog(
                             onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
                         )
                     }
+                    SettingsSection.CLINE -> if (cline != null) {
+                        ai.antigem.ui.cline.ClineSettingsGroup(cline, cardBg) { page ->
+                            clinePage = page
+                            currentSection = SettingsSection.CLINE_PAGE
+                        }
+                    }
+                    SettingsSection.CLINE_PAGE -> if (cline != null) {
+                        ai.antigem.ui.cline.ClineSettingsScreen(cline, clinePage)
+                    }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
                         ai.antigem.ui.opencode.OpenCodeSettingsScreen(
                             openCode, openCodePage,
@@ -986,6 +1009,7 @@ private fun MainSettingsMenu(
     claude: ai.antigem.ui.claude.ClaudeSettingsDeps? = null,
     openCode: ai.antigem.data.agent.opencode.OpenCodeChatBackend? = null,
     codex: ai.antigem.data.agent.codex.CodexChatBackend? = null,
+    cline: ai.antigem.data.agent.cline.ClineChatBackend? = null,
     enabledAgents: Set<ai.antigem.domain.model.AgentKind> = setOf(ai.antigem.domain.model.AgentKind.AGY),
     onNavigate: (SettingsSection) -> Unit
 ) {
@@ -994,8 +1018,10 @@ private fun MainSettingsMenu(
     val openCodeOn = ai.antigem.domain.model.AgentKind.OPENCODE in enabledAgents
     val openCodeState = openCode?.state?.collectAsState()?.value
     val codexOn = ai.antigem.domain.model.AgentKind.CODEX in enabledAgents
+    val clineOn = ai.antigem.domain.model.AgentKind.CLINE in enabledAgents
     val localOn = ai.antigem.domain.model.AgentKind.LOCAL in enabledAgents
     val codexState = codex?.state?.collectAsState()?.value
+    val clineState = cline?.state?.collectAsState()?.value
     val c = ai.antigem.theme.AppColors
     val appContext = LocalContext.current
     // read again whenever the main page comes back (it leaves the composition while a page is open)
@@ -1099,12 +1125,14 @@ private fun MainSettingsMenu(
                                 ai.antigem.domain.model.AgentKind.CLAUDE -> L.common.claude
                                 ai.antigem.domain.model.AgentKind.OPENCODE -> "OpenCode"
                                 ai.antigem.domain.model.AgentKind.CODEX -> L.common.codex
+                                ai.antigem.domain.model.AgentKind.CLINE -> "Cline"
                                 ai.antigem.domain.model.AgentKind.LOCAL -> L.common.onDevice
                             }
                         }
                     claudeOn -> L.common.claudeCode
                     openCodeOn -> "OpenCode"
                     codexOn -> L.common.codex
+                    clineOn -> "Cline"
                     else -> L.common.antigravity
                 }),
                 if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.RocketLaunch, GeminiBlue,
@@ -1114,6 +1142,8 @@ private fun MainSettingsMenu(
                     if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
                 if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Terminal, ai.antigem.ui.components.CodexAccent, codexState?.label,
                     if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
+                if (cline != null && clineOn) row(SettingsSection.CLINE, Icons.Outlined.Bolt, ai.antigem.ui.components.ClineAccent, clineState?.label,
+                    if (clineState == ai.antigem.data.agent.cline.ClineState.READY) QuotaGreen else c.warning) else null,
                 if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
                 row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) L.common.on else L.common.off,
                     if (jarvisOn) QuotaGreen else null)

@@ -62,6 +62,7 @@ enum class RepoSetupKind(private val labelText: () -> String) { ALL({ L.settings
 private fun agentName(agent: AgentKind) = when (agent) {
     AgentKind.CLAUDE -> L.common.claudeCode
     AgentKind.CODEX -> L.common.codex
+    AgentKind.CLINE -> "Cline"
     AgentKind.AGY -> L.settings.setupWithAi.antigravityAgy
     AgentKind.OPENCODE -> "OpenCode"
     AgentKind.LOCAL -> L.common.onDevice
@@ -70,6 +71,7 @@ private fun agentName(agent: AgentKind) = when (agent) {
 private fun agentAccent(agent: AgentKind) = when (agent) {
     AgentKind.CLAUDE -> ClaudeAccent
     AgentKind.CODEX -> CodexAccent
+    AgentKind.CLINE -> ai.antigem.ui.components.ClineAccent
     AgentKind.AGY -> AgyAccent
     AgentKind.OPENCODE -> OpenCodeAccent
     AgentKind.LOCAL -> ai.antigem.ui.components.LocalAccent
@@ -102,6 +104,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
     val skills = when (agent) {
         AgentKind.CLAUDE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.claude/skills/<skill-name>/"
         AgentKind.CODEX -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.codex/skills/<skill-name>/"
+        AgentKind.CLINE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.cline/skills/<skill-name>/"
         AgentKind.AGY -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.gemini/antigravity/skills/<skill-name>/"
         AgentKind.OPENCODE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.config/opencode/skills/<skill-name>/"
         AgentKind.LOCAL -> "skip skills: the on-device chat has none"
@@ -117,6 +120,10 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
             "A single plugin without a marketplace: Codex installs plugins only from a marketplace, so install its skills and MCP servers separately instead.",
             "Check with `codex plugin list`."
         )
+        AgentKind.CLINE -> listOf(
+            "Copy the plugin's skills to `~/.cline/skills/<skill-name>/` (the folder holding `SKILL.md`).",
+            "Use `cline plugin` or add MCP servers with `cline mcp install <name> -- <command> [args]`."
+        )
         AgentKind.AGY -> listOf(
             "A plugin (plugin.json at the top, or a Claude Code plugin or marketplace): `agy plugin install https://github.com/<owner>/<repo>` (the full https link; owner/repo alone does not work), or clone it and run `agy plugin install <folder>`.",
             "Check with `agy plugin list`."
@@ -130,6 +137,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
     val mcp = when (agent) {
         AgentKind.CLAUDE -> "`claude mcp add --scope user <name> -- <command> [args]`, or `claude mcp add --scope user --transport http <name> <url>`; check with `claude mcp list`"
         AgentKind.CODEX -> "`codex mcp add <name> -- <command> [args]`, or `codex mcp add <name> --url <url>`; check with `codex mcp list`"
+        AgentKind.CLINE -> "`cline mcp install <name> -- <command> [args]`, or `cline mcp install <name> --transport http <url>`"
         AgentKind.AGY -> "`agy mcp add <name> <command> [args]` (flags go before the name), or `agy mcp add <name> <url>`; check with `agy mcp list`"
         AgentKind.OPENCODE -> "`opencode mcp add --global <name> -- <command> [args]`, or `opencode mcp add --global <name> --url <url>`; check with `opencode mcp list`"
         AgentKind.LOCAL -> "skip MCP servers: the on-device chat has no tools"

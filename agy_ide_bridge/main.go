@@ -24,6 +24,7 @@ import (
 	_ "gemini-server/pkg/androidcerts"
 	"gemini-server/pkg/checkpoint"
 	"gemini-server/pkg/claude"
+	"gemini-server/pkg/cline"
 	"gemini-server/pkg/codex"
 	"gemini-server/pkg/config"
 	"gemini-server/pkg/handlers"
@@ -50,6 +51,7 @@ Flags:
   --claude-bin <path>       Custom path to the Claude Code CLI (default: claude on PATH)
   --opencode-bin <path>     Custom path to the OpenCode CLI (default: opencode on PATH or ~/.opencode/bin)
   --codex-bin <path>        Custom path to the Codex CLI (default: codex on PATH or ~/.local/bin)
+  --cline-bin <path>        Custom path to the Cline CLI (default: ~/.cline/bin/cline or PATH)
   -t, --token <token>       12-character security token for API & AGY CSRF obfuscation
                             (without it: the one saved in ~/.antigem_bridge/csrf_token.txt, or a new one)
   --show-token              Print the full token in the banner even when the output is not a terminal
@@ -64,6 +66,7 @@ Flags:
   --no-claude               Disable Claude Code (no /api/claude endpoints, never runs the claude CLI)
   --no-opencode             Disable OpenCode (no /api/opencode endpoints, never runs the opencode CLI)
   --no-codex                Disable Codex (no /api/codex endpoints, never runs the codex CLI)
+  --no-cline                Disable Cline (no /api/cline endpoints, never runs the cline CLI)
   -d, --dir <path>          Custom workspace directory
   -h, --help                Show help documentation`)
 }
@@ -162,6 +165,8 @@ func main() {
 	var noOpenCode bool
 	var customCodexBin string
 	var noCodex bool
+	var customClineBin string
+	var noCline bool
 	var forceStart bool
 	var skipHub bool
 	var cliToken string
@@ -225,6 +230,15 @@ func main() {
 			}
 		case arg == "--no-codex":
 			noCodex = true
+		case strings.HasPrefix(arg, "--cline-bin="):
+			customClineBin = strings.TrimPrefix(arg, "--cline-bin=")
+		case arg == "--cline-bin":
+			if i+1 < len(os.Args) {
+				customClineBin = os.Args[i+1]
+				i++
+			}
+		case arg == "--no-cline":
+			noCline = true
 		case strings.HasPrefix(arg, "--port="):
 			cfg.Port = strings.TrimPrefix(arg, "--port=")
 		case arg == "-p" || arg == "--port":
@@ -368,7 +382,7 @@ func main() {
 	if runLogFile != nil {
 		h.RunLogPath = runLogFile.Path
 	}
-	for name, off := range map[string]bool{"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex} {
+	for name, off := range map[string]bool{"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex, "cline": noCline} {
 		if off {
 			h.AgentsOff = append(h.AgentsOff, name)
 		}
@@ -413,6 +427,19 @@ func main() {
 	} else {
 		codexMgr = codex.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customCodexBin)
 		mux.Handle("/api/codex/", codexMgr)
+	}
+
+	// Cline: one `cline --acp` (ACP JSON-RPC over stdio) for all its chats; off with --no-cline
+	var clineMgr *cline.Manager
+	if noCline {
+		mux.HandleFunc("/api/cline/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Cline is turned off in the app"}`))
+		})
+	} else {
+		clineMgr = cline.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customClineBin)
+		mux.Handle("/api/cline/", clineMgr)
 	}
 
 	// Project checkpoints: a hidden copy of the project before each chat message (any agent), restore with preview
@@ -792,6 +819,9 @@ func main() {
 	}
 	if codexMgr != nil {
 		codexMgr.StopAll()
+	}
+	if clineMgr != nil {
+		clineMgr.StopAll()
 	}
 	if hubMgr != nil {
 		hubMgr.Stop()

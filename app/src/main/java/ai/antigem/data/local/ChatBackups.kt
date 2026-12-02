@@ -16,6 +16,7 @@ object ChatBackups {
         AGY("agy", AgentKind.AGY, listOf(".gemini")),
         CLAUDE("claude", AgentKind.CLAUDE, listOf(".claude", ".claude.json", ".antigem/claude-rewinds", ".antigem/claude-attachments")),
         CODEX("codex", AgentKind.CODEX, listOf(".codex")),
+        CLINE("cline", AgentKind.CLINE, listOf(".cline")),
         OPENCODE("opencode", AgentKind.OPENCODE, listOf(".local/share/opencode", ".config/opencode", ".antigem_bridge/opencode"));
 
         /** The agent's main folder: without it, there is nothing of the agent to back up. */

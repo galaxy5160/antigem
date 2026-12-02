@@ -53,6 +53,8 @@ import ai.antigem.data.agent.claude.ClaudeCliStatus
 import ai.antigem.data.agent.claude.ClaudeStatus
 import ai.antigem.data.agent.opencode.OpenCodeState
 import ai.antigem.data.agent.codex.CodexState
+import ai.antigem.data.agent.cline.ClineState
+import ai.antigem.data.agent.cline.ClineStatus
 import ai.antigem.data.remote.AgyHubClient
 import ai.antigem.data.remote.SystemConnectionState
 import ai.antigem.data.remote.SystemStatus
@@ -261,6 +263,45 @@ fun codexStatusEntry(
     }
 }
 
+fun clineStatusEntry(
+    state: ClineState,
+    status: ClineStatus?,
+    serverRestarting: Boolean,
+    onSetup: () -> Unit,
+    onRestartServer: () -> Unit,
+    onRetry: () -> Unit
+): AgentStatusEntry {
+    val color = when (state) {
+        ClineState.READY -> SystemStatus.READY.dotColor
+        ClineState.CHECKING -> SystemStatus.STARTING.dotColor
+        ClineState.NOT_CONFIGURED -> ClaudeStatus.SIGNED_OUT.dotColor
+        ClineState.OFFLINE, ClineState.DISABLED, ClineState.OUTDATED -> SystemStatus.OFFLINE.dotColor
+        else -> ClaudeStatus.ERROR.dotColor
+    }
+    if (serverRestarting) {
+        return AgentStatusEntry(AgentKind.CLINE, L.common.restarting, SystemStatus.STARTING.dotColor, L.agents.agentStatusUi.theLocalServerIsRestarting, pending = true)
+    }
+    fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
+        AgentKind.CLINE, state.label, color, detail, action,
+        pending = state == ClineState.CHECKING,
+        isReady = state == ClineState.READY,
+        isSignedOut = state == ClineState.NOT_CONFIGURED
+    )
+    return when (state) {
+        ClineState.CHECKING -> entry(L.agents.agentStatusUi.startingWaitingForTheServer)
+        ClineState.READY -> entry(
+            listOfNotNull(status?.config?.last_used_provider?.takeIf { it.isNotBlank() }, status?.version?.let { "v$it" })
+                .joinToString(" · ").ifBlank { null }
+        )
+        ClineState.NOT_CONFIGURED -> entry("Add an API key or sign in", AgentStatusAction("Configure", onSetup))
+        ClineState.NOT_INSTALLED -> entry("Cline CLI is not installed yet", AgentStatusAction(L.common.install, onSetup))
+        ClineState.DISABLED -> entry("Cline is turned off on the server", AgentStatusAction(L.common.restart, onRestartServer))
+        ClineState.OUTDATED -> entry("Bridge update needed for Cline", AgentStatusAction(L.common.restart, onRestartServer))
+        ClineState.OFFLINE -> entry(L.agents.agentStatusUi.theServerIsNotRunning, AgentStatusAction(L.common.start, onRestartServer))
+        ClineState.ERROR -> entry(status?.error, AgentStatusAction(L.common.retry, onRetry))
+    }
+}
+
 fun claudePlanLabel(raw: String): String = when (raw.lowercase()) {
     "pro" -> L.agents.agentStatusUi.pro
     "max" -> L.agents.agentStatusUi.max
@@ -319,6 +360,7 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.CLAUDE -> Text("✻", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
                 AgentKind.OPENCODE -> Text("</>", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.3f).sp, maxLines = 1)
                 AgentKind.CODEX -> Text(">_", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
+                AgentKind.CLINE -> Text("CL", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
                 AgentKind.LOCAL -> Icon(androidx.compose.material.icons.Icons.Outlined.Memory, null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }
@@ -413,8 +455,9 @@ fun AgentStatusIndicator(
     val claude = entries.find { it.agent == AgentKind.CLAUDE }
     val openCode = entries.find { it.agent == AgentKind.OPENCODE }
     val codex = entries.find { it.agent == AgentKind.CODEX }
+    val cline = entries.find { it.agent == AgentKind.CLINE }
     // one slice per enabled agent
-    val colors = listOfNotNull(agy, claude, openCode, codex).map { it.color }
+    val colors = listOfNotNull(agy, claude, openCode, codex, cline).map { it.color }
     Box(
         modifier = modifier
             .a11yMinTouchTarget(talkBackOn)

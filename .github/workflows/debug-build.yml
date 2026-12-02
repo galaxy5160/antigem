@@ -1,0 +1,57 @@
+name: Build Debug APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      chroot:
+        description: "Include Ubuntu chroot Linux bridge (-Pchroot=true)"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  build-debug:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch termux-am submodule
+        run: git submodule update --init --depth 1 termux-am
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'agy_ide_bridge/go.mod'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Go bridge tests
+        working-directory: agy_ide_bridge
+        run: go test ./pkg/cline/...
+
+      - name: Build Debug APK (arm64)
+        run: |
+          chmod +x gradlew scripts/build_all_apks.sh
+          if [ "${{ inputs.chroot }}" = "true" ]; then
+            ./scripts/build_all_apks.sh --chroot
+          else
+            ./scripts/build_all_apks.sh
+          fi
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntiGem-Cline-Debug-APK
+          path: output/*
+          if-no-files-found: error

@@ -873,6 +873,7 @@ fun ChatHistoryDrawer(
                                 ai.antigem.domain.model.AgentKind.CLAUDE -> L.common.claude
                                 ai.antigem.domain.model.AgentKind.OPENCODE -> L.drawer.chatHistoryDrawer.opencode
                                 ai.antigem.domain.model.AgentKind.CODEX -> L.common.codex
+                                ai.antigem.domain.model.AgentKind.CLINE -> "Cline"
                                 ai.antigem.domain.model.AgentKind.LOCAL -> L.common.onDevice
                             }
                             add(agent to label)
@@ -1718,6 +1719,7 @@ private fun ChatHistoryItemRow(
                         ai.antigem.domain.model.AgentKind.CLAUDE -> ai.antigem.ui.components.ClaudeAccent
                         ai.antigem.domain.model.AgentKind.OPENCODE -> ai.antigem.ui.components.OpenCodeAccent
                         ai.antigem.domain.model.AgentKind.CODEX -> ai.antigem.ui.components.CodexAccent
+                        ai.antigem.domain.model.AgentKind.CLINE -> ai.antigem.ui.components.ClineAccent
                         ai.antigem.domain.model.AgentKind.LOCAL -> ai.antigem.ui.components.LocalAccent
                         else -> MaterialTheme.colorScheme.onSurface
                     },
@@ -1740,18 +1742,20 @@ private fun ChatHistoryItemRow(
                 val isClaudeChat = conv.agent == ai.antigem.domain.model.AgentKind.CLAUDE
                 val isOpenCodeChat = conv.agent == ai.antigem.domain.model.AgentKind.OPENCODE
                 val isCodexChat = conv.agent == ai.antigem.domain.model.AgentKind.CODEX
+                val isClineChat = conv.agent == ai.antigem.domain.model.AgentKind.CLINE
                 val isLocalChat = conv.agent == ai.antigem.domain.model.AgentKind.LOCAL
                 if (isJarvis) {
                     ai.antigem.ui.jarvis.JarvisBotIcon(19.dp, ai.antigem.ui.jarvis.Cyan.copy(alpha = if (isSelected) 1f else 0.85f))
                 } else Icon(
                     // an Antigravity cloud chat (Remote Agents) shows a cloud
                     imageVector = if (conv.isCloud) Icons.Outlined.Cloud else Icons.Outlined.ChatBubbleOutline,
-                    contentDescription = if (conv.isCloud) L.drawer.chatHistoryDrawer.cloudChat else if (isClaudeChat) L.drawer.chatHistoryDrawer.claudeCodeChat else if (isOpenCodeChat) L.drawer.chatHistoryDrawer.opencodeChat else if (isCodexChat) L.drawer.chatHistoryDrawer.codexChat else null,
+                    contentDescription = if (conv.isCloud) L.drawer.chatHistoryDrawer.cloudChat else if (isClaudeChat) L.drawer.chatHistoryDrawer.claudeCodeChat else if (isOpenCodeChat) L.drawer.chatHistoryDrawer.opencodeChat else if (isCodexChat) L.drawer.chatHistoryDrawer.codexChat else if (isClineChat) "Cline chat" else null,
                     tint = when {
                         conv.isCloud -> ai.antigem.theme.GeminiBlue.copy(alpha = if (isSelected) 1f else 0.85f)
                         isClaudeChat -> ai.antigem.ui.components.ClaudeAccent.copy(alpha = if (isSelected) 1f else 0.85f)
                         isOpenCodeChat -> ai.antigem.ui.components.OpenCodeAccent.copy(alpha = if (isSelected) 1f else 0.85f)
                         isCodexChat -> ai.antigem.ui.components.CodexAccent.copy(alpha = if (isSelected) 1f else 0.85f)
+                        isClineChat -> ai.antigem.ui.components.ClineAccent.copy(alpha = if (isSelected) 1f else 0.85f)
                         isLocalChat -> ai.antigem.ui.components.LocalAccent.copy(alpha = if (isSelected) 1f else 0.85f)
                         // an Antigravity chat stays white when selected (the theme accent read as another agent's colour)
                         isSelected -> MaterialTheme.colorScheme.onSurface

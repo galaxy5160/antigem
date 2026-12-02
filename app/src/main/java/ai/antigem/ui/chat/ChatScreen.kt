@@ -402,10 +402,11 @@ fun ChatScreen(
     val isClaudeChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.CLAUDE
     val isOpenCodeChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.OPENCODE
     val isCodexChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.CODEX
+    val isClineChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.CLINE
     /** An on-device chat (the app runs the model itself: no server, tools or app context). */
     val isLocalChat = currentConv?.agent == ai.antigem.domain.model.AgentKind.LOCAL
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
-    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isLocalChat
+    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isClineChat && !isLocalChat
     val openCodeBackend = viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
@@ -430,6 +431,19 @@ fun ChatScreen(
     var codexSettingsPage by remember { mutableStateOf<ai.antigem.ui.codex.CodexSettingsPage?>(null) }
     LaunchedEffect(Unit) {
         codexBackend.toasts.collect {
+            ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
+        }
+    }
+    val clineBackend = viewModel.clineBackend
+    val clinePending by clineBackend.pendingPermissions.collectAsState()
+    val clineState by clineBackend.state.collectAsState()
+    val clineStatus by clineBackend.status.collectAsState()
+    val clineMode by clineBackend.mode.collectAsState()
+    val clineAutoApprove by clineBackend.autoApprove.collectAsState()
+    var openClineSettings by remember { mutableStateOf(false) }
+    var clineSettingsPage by remember { mutableStateOf<ai.antigem.ui.cline.ClineSettingsPage?>(null) }
+    LaunchedEffect(Unit) {
+        clineBackend.toasts.collect {
             ai.antigem.ui.components.AppToastHelper.showToast(it, ai.antigem.ui.components.ChatToastType.INFO)
         }
     }
@@ -554,6 +568,7 @@ fun ChatScreen(
             loadMessages = { id ->
                 if (viewModel.openCodeBackend.conversations.value.any { it.id == id }) viewModel.loadOpenCodeMessages(id)
                 else if (viewModel.codexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
+                else if (viewModel.clineBackend.conversations.value.any { it.id == id }) viewModel.loadClineMessages(id)
                 else if (viewModel.localBackend.conversations.value.any { it.id == id }) viewModel.loadLocalMessages(id)
                 else viewModel.loadClaudeMessages(id)
             },
@@ -904,7 +919,23 @@ fun ChatScreen(
             onRetry = { codexBackend.retryConnections() }
         )
     } else null
-    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry)
+    val clineEntry = if (ai.antigem.domain.model.AgentKind.CLINE in enabledAgents) {
+        ai.antigem.ui.agents.clineStatusEntry(
+            state = clineState,
+            status = clineStatus,
+            serverRestarting = serverRestarting,
+            onSetup = {
+                if (clineState == ai.antigem.data.agent.cline.ClineState.NOT_INSTALLED) {
+                    clineBackend.installCli()
+                }
+                clineSettingsPage = ai.antigem.ui.cline.ClineSettingsPage.ACCOUNT
+                showSettingsDialog = true
+            },
+            onRestartServer = restartLocalServer,
+            onRetry = { clineBackend.retryConnections() }
+        )
+    } else null
+    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, clineEntry)
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (ai.antigem.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -1155,7 +1186,7 @@ fun ChatScreen(
     val codexSlashCommands by codexBackend.slashCommands.collectAsState()
     val openCodeSlashCommands by openCodeBackend.slashCommands.collectAsState()
     // each agent's own list (what it really loads: the user's, the plugins' and the project's skills, its commands)
-    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat) openCodeSlashCommands else if (isLocalChat) emptyList() else allSlashCommands
+    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat) openCodeSlashCommands else if (isClineChat || isLocalChat) emptyList() else allSlashCommands
 
     // the "/" menu follows the open chat's project
     LaunchedEffect(currentConv?.id, currentConv?.workspaceUri, currentConv?.agent) {
@@ -1163,7 +1194,7 @@ fun ChatScreen(
             isClaudeChat -> claudeBackend.refreshInfoForChat()
             isCodexChat -> codexBackend.refreshSkills(force = false)
             isOpenCodeChat -> openCodeBackend.refreshSlashCommands()
-            isLocalChat -> {}
+            isClineChat || isLocalChat -> {}
             // Antigravity's list is the chat's own (read again only when the chat, its folder or model changed)
             systemConnectionState.isHubOnline -> ai.antigem.data.remote.SlashCommandsCache.getCommands(agyHubUrl)
         }
@@ -1548,7 +1579,7 @@ fun ChatScreen(
 
     // The Claude Code-style working row: under the reply for as long as the agent works, but not while it waits for
     // the user (an approval or a question)
-    val waitingForUser = (isClaudeChat && claudePending.isNotEmpty()) || (isOpenCodeChat && openCodePending.isNotEmpty()) || (isCodexChat && codexPending.isNotEmpty()) ||
+    val waitingForUser = (isClaudeChat && claudePending.isNotEmpty()) || (isOpenCodeChat && openCodePending.isNotEmpty()) || (isCodexChat && codexPending.isNotEmpty()) || (isClineChat && clinePending.isNotEmpty()) ||
         lastToolCalls.any { it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE" }
     val showWorkingRow = (isRunningOrStreaming || holdingTail) && !waitingForUser && !footerShown
 
@@ -1581,6 +1612,12 @@ fun ChatScreen(
                 selectedModelId.isNotBlank() -> selectedModelId
                 else -> L.chat.screen.chooseModel
             },
+            family = ai.antigem.domain.model.ModelFamily.OTHER
+        )
+    } else if (isClineChat) {
+        enabledModels.find { it.id == selectedModelId } ?: AiModel(
+            id = selectedModelId.ifBlank { "default" },
+            displayName = if (selectedModelId.isNotBlank()) selectedModelId else L.chat.screen.chooseModel,
             family = ai.antigem.domain.model.ModelFamily.OTHER
         )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
@@ -2686,6 +2723,24 @@ fun ChatScreen(
                                         secondaryLabel = if (codexState == ai.antigem.data.agent.codex.CodexState.CHECKING) null else L.common.serverLogs,
                                         onSecondary = { showLocalServerOutputDialog = true }
                                     )
+                                } else if (isClineChat && clineState != ai.antigem.data.agent.cline.ClineState.READY) {
+                                    ai.antigem.ui.agents.AgentSetupPrompt(
+                                        agent = ai.antigem.domain.model.AgentKind.CLINE,
+                                        title = when (clineState) {
+                                            ai.antigem.data.agent.cline.ClineState.CHECKING -> "Starting Cline…"
+                                            ai.antigem.data.agent.cline.ClineState.NOT_INSTALLED -> "Cline CLI is not installed"
+                                            ai.antigem.data.agent.cline.ClineState.NOT_CONFIGURED -> "Configure Cline provider"
+                                            else -> "Cline is unavailable"
+                                        },
+                                        message = if (clineState == ai.antigem.data.agent.cline.ClineState.CHECKING)
+                                            L.chat.screen.waitingForTheServerToCome
+                                        else clineEntry?.detail ?: clineState.label,
+                                        statusColor = clineEntry?.color,
+                                        actionLabel = clineEntry?.action?.label,
+                                        onAction = { clineEntry?.action?.onClick?.invoke() },
+                                        secondaryLabel = if (clineState == ai.antigem.data.agent.cline.ClineState.CHECKING) null else L.common.serverLogs,
+                                        onSecondary = { showLocalServerOutputDialog = true }
+                                    )
                                 } else if (ai.antigem.ui.local.isLocalChatOnScreen() && ai.antigem.ui.local.localStateOnScreen() != ai.antigem.data.agent.local.LocalState.READY) {
                                     val localState = ai.antigem.ui.local.localStateOnScreen()
                                     ai.antigem.ui.agents.AgentSetupPrompt(
@@ -2711,7 +2766,7 @@ fun ChatScreen(
                                         secondaryLabel = L.common.serverLogs,
                                         onSecondary = { showLocalServerOutputDialog = true }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || ai.antigem.ui.local.isLocalChatOnScreen()) null else systemConnectionState.status) {
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isClineChat || ai.antigem.ui.local.isLocalChatOnScreen()) null else systemConnectionState.status) {
                                     ai.antigem.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         ai.antigem.ui.components.NewChatCheckingAuthPromptCard()
                                     }
@@ -3431,6 +3486,22 @@ fun ChatScreen(
                     if (isCodexChat) {
                         ai.antigem.ui.codex.CodexControlsStrip(viewModel.codexBackend)
                     }
+                    if (isClineChat) {
+                        if (clinePending.isNotEmpty()) {
+                            ai.antigem.ui.cline.ClinePermissionBanner(
+                                pending = clinePending,
+                                onAnswer = { key, optionId -> clineBackend.answerPermission(key, optionId) }
+                            )
+                        }
+                        ai.antigem.ui.cline.ClineModeBar(
+                            mode = clineMode,
+                            autoApprove = clineAutoApprove,
+                            state = clineState,
+                            onSetMode = { clineBackend.setMode(it) },
+                            onSetAutoApprove = { clineBackend.setAutoApprove(it) },
+                            onOpenSettings = { openClineSettings = true; showSettingsDialog = true }
+                        )
+                    }
                     if (ai.antigem.ui.local.isLocalChatOnScreen()) {
                         ai.antigem.ui.local.LocalControlsStripOnScreen()
                     }
@@ -3485,11 +3556,17 @@ fun ChatScreen(
                 // Chat Input Bar with Bottom Model & Thinking Selector Pills (Claude Android Style)
                 if (!isReadOnlyChat) ChatInputBar(
                     isOnline = if (ai.antigem.ui.local.isLocalChatOnScreen()) ai.antigem.ui.local.localStateOnScreen() == ai.antigem.data.agent.local.LocalState.READY
+                        else if (isClineChat) clineState != ai.antigem.data.agent.cline.ClineState.OFFLINE && clineState != ai.antigem.data.agent.cline.ClineState.NOT_INSTALLED && clineState != ai.antigem.data.agent.cline.ClineState.DISABLED && clineState != ai.antigem.data.agent.cline.ClineState.OUTDATED
                         else if (isCodexChat) codexState != ai.antigem.data.agent.codex.CodexState.OFFLINE && codexState != ai.antigem.data.agent.codex.CodexState.NOT_INSTALLED && codexState != ai.antigem.data.agent.codex.CodexState.DISABLED && codexState != ai.antigem.data.agent.codex.CodexState.OUTDATED
                         else if (isOpenCodeChat) !openCodeState.isBlocking else if (isClaudeChat) !claudeState.isBlocking else systemConnectionState.canSend,
-                    isAuth = if (ai.antigem.ui.local.isLocalChatOnScreen()) true else if (isCodexChat) codexState != ai.antigem.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat) true else if (isClaudeChat) claudeChatState != ai.antigem.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != ai.antigem.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
+                    isAuth = if (ai.antigem.ui.local.isLocalChatOnScreen()) true else if (isClineChat) clineState != ai.antigem.data.agent.cline.ClineState.NOT_CONFIGURED else if (isCodexChat) codexState != ai.antigem.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat) true else if (isClaudeChat) claudeChatState != ai.antigem.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != ai.antigem.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                     offlineMessage = if (ai.antigem.ui.local.isLocalChatOnScreen()) L.chat.screen.downloadTheRuntimeAndAModel2
-                    else if (isCodexChat) when (codexState) {
+                    else if (isClineChat) when (clineState) {
+                        ai.antigem.data.agent.cline.ClineState.NOT_INSTALLED -> "Cline CLI is not installed. Install it in Settings → Cline."
+                        ai.antigem.data.agent.cline.ClineState.NOT_CONFIGURED -> "Add a Cline provider & API key in Settings → Cline."
+                        ai.antigem.data.agent.cline.ClineState.DISABLED, ai.antigem.data.agent.cline.ClineState.OUTDATED -> "Restart the server to use Cline."
+                        else -> L.chat.screen.theServerIsOfflineStartIt
+                    } else if (isCodexChat) when (codexState) {
                         ai.antigem.data.agent.codex.CodexState.NOT_INSTALLED -> L.chat.screen.codexIsNotInstalledOnThe
                         ai.antigem.data.agent.codex.CodexState.DISABLED, ai.antigem.data.agent.codex.CodexState.OUTDATED -> L.chat.screen.restartTheServerToUseCodex
                         else -> L.chat.screen.theServerIsOfflineStartIt
@@ -3571,9 +3648,9 @@ fun ChatScreen(
                     onAddAttachment = { viewModel.addAttachment(it) },
                     onAttachClick = { showAttachmentSelector = true },
                     isTranscribingAudio = isTranscribingAudio,
-                    speechManager = if (isClaudeChat) viewModel.claudeVoice else if (isCodexChat || isOpenCodeChat || ai.antigem.ui.local.isLocalChatOnScreen()) viewModel.codexVoice else viewModel.speechManager,
+                    speechManager = if (isClaudeChat) viewModel.claudeVoice else if (isCodexChat || isOpenCodeChat || isClineChat || ai.antigem.ui.local.isLocalChatOnScreen()) viewModel.codexVoice else viewModel.speechManager,
                     // Claude, Codex and the on-device chat cannot take audio: a voice note becomes text
-                    voiceNotesAsText = isClaudeChat || isCodexChat || ai.antigem.ui.local.isLocalChatOnScreen(),
+                    voiceNotesAsText = isClaudeChat || isCodexChat || isClineChat || ai.antigem.ui.local.isLocalChatOnScreen(),
                     // dictation everywhere (the phone or Claude turns speech into text); voice notes (audio the model
                     // hears) only for Antigravity: Claude, Codex, OpenCode and the on-device chat take no audio
                     voiceEnabled = true,
@@ -3863,9 +3940,12 @@ fun ChatScreen(
             initialOpenCodePage = openCodeSettingsPage,
             codex = viewModel.codexBackend,
             initialCodexPage = codexSettingsPage,
+            cline = viewModel.clineBackend,
+            initialClinePage = clineSettingsPage,
             initialSection = requestedSettingsSection
                 ?: if (openOpenCodeSettings) ai.antigem.ui.settings.SettingsSection.OPENCODE
-                else if (openCodexSettings) ai.antigem.ui.settings.SettingsSection.CODEX else null,
+                else if (openCodexSettings) ai.antigem.ui.settings.SettingsSection.CODEX
+                else if (openClineSettings) ai.antigem.ui.settings.SettingsSection.CLINE else null,
             enabledAgents = enabledAgents,
             isApplyingAgents = isApplyingAgents,
             onApplyAgents = { viewModel.applyAgents(it) },
@@ -3881,6 +3961,8 @@ fun ChatScreen(
                 openCodeSettingsPage = null
                 openCodexSettings = false
                 codexSettingsPage = null
+                openClineSettings = false
+                clineSettingsPage = null
             }
         )
     }
